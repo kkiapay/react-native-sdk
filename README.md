@@ -5,7 +5,7 @@ React Native SDK for KKiaPay integration
 ## Installation
 
 ```sh
-npm install @kkiapay-org/react-native-sdk
+npm install @kkiapay-org/react-native-sdk react-native-webview react-native-safe-area-context
 ```
 
 ## Usage
@@ -138,6 +138,15 @@ interface ILibrary {
   onNetworkStateChanged: VoidCallback;
 }
 ```
+
+## Before you deliver an order
+
+A success event in the app is not a proof of payment. Send the `transactionId` to your server, verify it there with the kkiapay API, and check that:
+
+1. `status` is `SUCCESS`;
+2. `amount` covers the amount of the order;
+3. `state` (the `data` given to the widget) refers to this very order;
+4. the `transactionId` has never been used for another order.
 
 ## Contributing
 
