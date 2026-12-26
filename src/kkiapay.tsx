@@ -1,22 +1,22 @@
 import {
+  BackHandler,
   StyleSheet,
   StatusBar,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import WebView from 'react-native-webview';
-import { Buffer } from 'buffer';
+import { toBase64 } from './base64';
 import { launchWave } from './linking';
 import { WAVE_LINK } from './typings';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import React from 'react';
 
-//console.log(React);
-
 import {
   createContext,
   type PropsWithChildren,
   useContext,
+  useEffect,
   useRef,
   useState,
 } from 'react';
@@ -33,9 +33,7 @@ const KkiapayContext = createContext<
 >({
   openKkiapayWidget: () => {},
   closeKkiapayWidget: () => {},
-  addSuccessListener: (cb: (data?: any) => void) => {
-    console.log(cb);
-  },
+  addSuccessListener: () => {},
   addWidgetInitListener: () => {},
   addKkiapayCloseListener: () => {},
   addWidgetDestroyedListener: () => {},
@@ -43,19 +41,10 @@ const KkiapayContext = createContext<
   addPaymentAbortedListener: () => {},
   addFeedbackListener: () => {},
   addPendingListener: () => {},
-  addFailedListener: (cb: (data?: any) => void) => {
-    console.log(cb);
-  },
+  addFailedListener: () => {},
   addPaymentEndListener: () => {},
-  removeKkiapayListener: (event: 'success' | 'failed') => {
-    console.log(event);
-  },
-  addKkiapayListener: (
-    event: 'success' | 'failed',
-    cb: (data?: any) => void
-  ) => {
-    console.log(event, cb);
-  },
+  removeKkiapayListener: () => {},
+  addKkiapayListener: () => {},
   onNetworkStateChanged: () => {},
   addEventListener: () => {},
 });
@@ -67,12 +56,11 @@ const WIDGET_URI = 'https://widget-v3.kkiapay.me?';
 export function KkiapayProvider({ children }: PropsWithChildren<any>) {
   const [widgetOpened, isWidgetOpened] = useState(false);
   const [uri, setUri] = useState(WIDGET_URI);
-  const [callbacks] = useState<Record<string, any>>({});
+  const callbacks = useRef<Record<string, any>>({}).current;
   const defaultEvent = useRef<DefaultEventListener>(() => {});
 
   function registerCallback<T>(name: ListenerEventName, cb: T) {
     callbacks[name] = cb;
-    //setCallbacks((callbacks) => ({ ...callbacks, [name]: cb }));
   }
 
   const openKkiapayWidget = (config: IData) => {
@@ -80,9 +68,7 @@ export function KkiapayProvider({ children }: PropsWithChildren<any>) {
       console.info('config', config);
     }
 
-    let finalUri =
-      WIDGET_URI +
-      Buffer.from(JSON.stringify(config), 'utf-8').toString('base64');
+    const finalUri = WIDGET_URI + toBase64(JSON.stringify(config));
     if (config.verbose) {
       console.info('WIDGET_URI', finalUri);
     }
@@ -161,30 +147,42 @@ export function KkiapayProvider({ children }: PropsWithChildren<any>) {
     defaultEvent.current = cb;
   };
 
-  const handleMessage = (message: any) => {
-    if (message && message.nativeEvent && message.nativeEvent.data) {
-      const response = JSON.parse(message.nativeEvent.data);
-
-      if (response.name === WAVE_LINK && response.data) {
-        launchWave(response.data);
-        return;
-      }
-      const event = response.name as ListenerEventName;
-      if (defaultEvent.current)
-        defaultEvent.current({ name: event, data: response.data });
-      if (event in callbacks) {
-        console.log(
-          event,
-          JSON.stringify(callbacks[event]),
-          callbacks,
-          response.data
-        );
-        callbacks[event](response.data);
-      }
-
-      if (event === ListenerEventName.CLOSE_WIDGET) closeKkiapayWidget();
-    }
+  const emit = (event: string, data?: any) => {
+    defaultEvent.current({ name: event, data });
+    if (typeof callbacks[event] === 'function') callbacks[event](data);
+    if (event === ListenerEventName.CLOSE_WIDGET) closeKkiapayWidget();
   };
+
+  const handleMessage = (message: any) => {
+    let response: any;
+    try {
+      response = JSON.parse(message?.nativeEvent?.data);
+    } catch {
+      return; // not a message of the widget
+    }
+    if (!response || typeof response.name !== 'string') return;
+
+    if (response.name === WAVE_LINK && response.data) {
+      launchWave(response.data);
+      return;
+    }
+    emit(response.name, response.data);
+  };
+
+  // Android back button: close the widget, not the screen of the app behind it.
+  const emitRef = useRef(emit);
+  emitRef.current = emit;
+  useEffect(() => {
+    if (!widgetOpened) return undefined;
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        emitRef.current(ListenerEventName.CLOSE_WIDGET);
+        return true;
+      }
+    );
+    return () => subscription.remove();
+  }, [widgetOpened]);
 
   return (
     <KkiapayContext.Provider
@@ -207,6 +205,8 @@ export function KkiapayProvider({ children }: PropsWithChildren<any>) {
         addEventListener,
       }}
     >
+      {/* The app stays mounted under the widget: its state and listeners are kept. */}
+      {children}
       {widgetOpened && (
         <SafeAreaView style={styles.container}>
           <KeyboardAvoidingView
@@ -230,25 +230,16 @@ export function KkiapayProvider({ children }: PropsWithChildren<any>) {
           </KeyboardAvoidingView>
         </SafeAreaView>
       )}
-      {!widgetOpened && children}
     </KkiapayContext.Provider>
   );
 }
 
 const styles = StyleSheet.create({
-  keyboardAvoidingView: {
-    flex: 1,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollViewContent: {
-    flexGrow: 1,
-  },
   container: {
-    flex: 1,
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: '#fff',
-    width: '100%',
+    zIndex: 9999,
+    elevation: 9999,
   },
   keyboardAvoidingContainer: {
     flex: 1,
